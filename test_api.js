@@ -1,40 +1,67 @@
-// Run: node test_api.js   (uses an in-memory stand-in for the database)
+// Run: node test_api.js   (accounts, roles and the leave flow against the in-memory database)
 const assert = require('assert');
-const handler = require('./api/data.js');
+require('./memory-redis.js')();
+process.env.HOSTEL_CODE = 'test-staff-code';
+const handler = require('./api/app.js');
+const { today } = require('./rules.js');
 
-const db = {};
-global.fetch = async (url, { body }) => ({
-  ok: true,
-  json: async () => JSON.parse(body).map(([cmd, key, ...a]) => {
-    db[key] ??= {};
-    if (cmd === 'HSET') for (let i = 0; i < a.length; i += 2) db[key][a[i]] = a[i + 1];
-    if (cmd === 'HDEL') delete db[key][a[0]];
-    if (cmd === 'DEL') db[key] = {};
-    return { result: cmd === 'HGETALL' ? Object.entries(db[key]).flat() : 1 };
-  }),
-});
-Object.assign(process.env, { HOSTEL_CODE: 'test-passcode-123', KV_REST_API_URL: 'http://db', KV_REST_API_TOKEN: 't' });
-
-async function call(method, body, code = 'test-passcode-123', log = 'sign') {
+async function call(action, data = {}, who = {}, ip = '1.1.1.1') {
   const out = {};
-  const res = { setHeader() {}, status(s) { out.status = s; return this; }, json(b) { out.body = b; } };
-  await handler({ method, body, query: { log }, headers: { 'x-passcode': code } }, res);
+  const res = {
+    setHeader(k, v) { if (k === 'set-cookie') who.cookie = v.split(';')[0]; },
+    status(s) { out.status = s; return this; }, json(b) { out.body = b; },
+  };
+  await handler({ method: 'POST', body: { action, ...data }, headers: { 'content-type': 'application/json', cookie: who.cookie, 'x-forwarded-for': ip } }, res);
   return out;
 }
+const account = (role, username, extra) => ({ role, username, name: username, password: 'test-password-1', ...extra });
 
-const row = { date: '2026-12-01', asked_at: '09:17', signed_at: '', signed_by: 'nobody', source: 'saw', note: '' };
 (async () => {
-  assert.equal((await call('GET', null, 'wrong')).status, 401);
-  assert.equal((await call('POST', { add: row }, '')).status, 401);
-  assert.equal((await call('GET', null, undefined, '__proto__')).status, 400);
-  assert.equal((await call('POST', { add: { ...row, asked_at: '25:00' } })).status, 400);
-  const added = await call('POST', { add: row });
-  assert.equal(added.body.rows.length, 1);
-  assert.equal((await call('POST', { delete: added.body.rows[0].id })).body.rows.length, 0);
-  assert.equal((await call('POST', { replace: [row, row] })).body.rows.length, 2);
-  assert.equal((await call('POST', { replace: [row, {}] })).status, 400);
-  assert.equal((await call('GET')).body.rows.length, 2, 'a bad file must not wipe the log');
-  process.env.HOSTEL_CODE = 'short';
-  assert.equal((await call('GET', null, 'short')).status, 503);
-  console.log('all API checks passed');
+  const warden = {}, guard = {}, student = {}, other = {};
+  assert.equal((await call('state')).status, 401);
+  assert.equal((await call('signup', account('warden', 'ward1', { staffCode: 'nope' }))).status, 403);
+  assert.equal((await call('signup', account('warden', 'ward1', { staffCode: 'test-staff-code' }), warden)).status, 200);
+  assert.equal((await call('signup', account('guard', 'guard1', { staffCode: 'test-staff-code' }), guard)).status, 200);
+  assert.equal((await call('signup', account('student', 'stud1', { room: '12' }), student)).status, 200);
+  assert.equal((await call('signup', account('student', 'stud2', { room: '13' }), other)).status, 200);
+  assert.equal((await call('signup', account('student', 'stud1', { room: '12' }))).status, 409);
+
+  // Pending students see nothing and can do nothing.
+  assert.equal((await call('state', {}, student)).body.visits, undefined);
+  const leave = { from_date: today(), to_date: today(), destination: 'Home', reason: 'Family' };
+  assert.equal((await call('applyLeave', leave, student)).status, 403);
+  assert.equal((await call('decideStudent', { username: 'stud1', status: 'active' }, guard)).status, 403);
+  await call('decideStudent', { username: 'stud1', status: 'active' }, warden);
+  await call('decideStudent', { username: 'stud2', status: 'active' }, warden);
+
+  assert.equal((await call('applyLeave', leave, student)).status, 200);
+  const id = (await call('state', {}, student)).body.leaves[0].id;
+  assert.equal((await call('state', {}, other)).body.leaves.length, 0, 'students see only their own leave');
+  assert.equal((await call('cancelLeave', { id }, other)).status, 404);
+  assert.equal((await call('decideLeave', { id, status: 'approved' }, student)).status, 403);
+  assert.equal((await call('gate', { id, move: 'out' }, guard)).status, 400, 'not approved yet');
+  assert.equal((await call('decideLeave', { id, status: 'approved' }, warden)).status, 200);
+  const atGate = (await call('state', {}, guard)).body;
+  assert.equal(atGate.leaves[0].reason, undefined);
+  assert.equal(atGate.sign, undefined);
+  assert.equal((await call('gate', { id, move: 'out' }, guard)).status, 200);
+  assert.equal((await call('gate', { id, move: 'in' }, guard)).status, 200);
+
+  const visit = { visit_date: today(), from_time: '12:00', to_time: '11:00', floor: '2', work: 'Tap' };
+  assert.equal((await call('addVisit', visit, guard)).status, 400);
+  assert.equal((await call('addVisit', { ...visit, to_time: '13:00' }, guard)).status, 200);
+  assert.equal((await call('addVisit', { ...visit, to_time: '13:00' }, student)).status, 403);
+
+  const row = { date: today(), asked_at: '09:00', signed_at: '', signed_by: 'nobody', source: 'saw', note: '' };
+  assert.equal((await call('addSign', { row }, guard)).status, 403);
+  assert.equal((await call('replaceSign', { rows: [row, row] }, warden)).status, 200);
+  assert.equal((await call('replaceSign', { rows: [row, {}] }, warden)).status, 400);
+  assert.equal((await call('state', {}, warden)).body.sign.length, 2, 'a bad file must not wipe the log');
+
+  await call('logout', {}, student);
+  assert.equal((await call('state', {}, student)).status, 401);
+  for (let i = 0; i < 8; i++) await call('login', { username: 'ward1', password: 'wrong' }, {}, '9.9.9.9');
+  assert.equal((await call('login', { username: 'ward1', password: 'test-password-1' }, {}, '9.9.9.9')).status, 429);
+  assert.equal((await call('login', { username: 'ward1', password: 'test-password-1' }, {}, '2.2.2.2')).status, 200);
+  console.log('all checks passed');
 })();
