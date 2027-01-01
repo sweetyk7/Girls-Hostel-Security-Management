@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Girls' Hostel Warden Helper - IPEC</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; background: #faf7f8; color: #222; }
+  header { background: #7b1f47; color: #fff; padding: 1.5rem 1rem; text-align: center; }
+  header h1 { margin: 0; font-size: 1.5rem; }
+  main { max-width: 46rem; margin: auto; padding: 1rem; }
+  section { background: #fff; border: 1px solid #e6d8de; border-radius: 10px; padding: 1rem; margin-bottom: 1rem; }
+  h2 { margin-top: 0; color: #7b1f47; font-size: 1.2rem; }
+  form { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .6rem; }
+  label { display: grid; font-size: .85rem; }
+  input, select, button { font: inherit; padding: .4rem; }
+  button { background: #7b1f47; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .85rem; margin-top: .8rem; }
+  td, th { border-bottom: 1px solid #eee; padding: .3rem; text-align: left; }
+  pre { white-space: pre-wrap; background: #f5eef1; padding: .8rem; border-radius: 6px; }
+  .msg { color: #a40000; white-space: pre-line; }
+  footer { text-align: center; font-size: .8rem; padding: 1rem; color: #666; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Girls' Hostel Warden Helper</h1>
+  <div>Inderprastha Engineering College</div>
+</header>
+<main>
+  <section>
+    <h2>Hostel staff</h2>
+    <p><b>Warden:</b> Laxmi Maam<br><b>Guards:</b> Saroj and Neetu</p>
+  </section>
+
+  <section>
+    <h2>Leave signature log</h2>
+    <p>Add one entry for each student who went for a signature. Do not write student names.</p>
+    <form id="sign">
+      <label>Date <input type="date" name="date" required></label>
+      <label>Went for signature at <input type="time" name="asked_at" required></label>
+      <label>Signed at (empty if never) <input type="time" name="signed_at"></label>
+      <label>Signed by <select name="signed_by"><option>warden</option><option>other</option><option>nobody</option></select></label>
+      <label>Source <select name="source"><option>register</option><option>student</option><option>saw</option></select></label>
+      <label>Note <input name="note"></label>
+      <button>Add entry</button>
+    </form>
+    <p class="msg" id="sign-msg" role="alert"></p>
+    <pre id="report"></pre>
+    <div class="scroll"><table id="sign-table"></table></div>
+    <p><label>Load a data.csv file <input type="file" id="sign-file" accept=".csv"></label></p>
+    <button id="sign-save">Download data.csv</button>
+  </section>
+
+  <section>
+    <h2>Repair visit notice</h2>
+    <p>The warden or a guard adds a visit as soon as it is fixed, then copies the notice to the hostel group.</p>
+    <form id="visit">
+      <label>Visit date <input type="date" name="visit_date" required></label>
+      <label>From <input type="time" name="from_time" required></label>
+      <label>To <input type="time" name="to_time" required></label>
+      <label>Floor <input name="floor" required></label>
+      <label>Room (can be empty) <input name="room"></label>
+      <label>Work <input name="work" required></label>
+      <label>Entered on <input type="date" name="entered_on" required></label>
+      <label>Status <select name="status"><option>planned</option><option>cancelled</option></select></label>
+      <button>Add visit</button>
+    </form>
+    <p class="msg" id="visit-msg" role="alert"></p>
+    <pre id="notice"></pre>
+    <button id="copy">Copy notice</button>
+    <div class="scroll"><table id="visit-table"></table></div>
+    <p><label>Load a visits.csv file <input type="file" id="visit-file" accept=".csv"></label></p>
+    <button id="visit-save">Download visits.csv</button>
+  </section>
+</main>
+<footer>
+  A student project, not an official college website.<br>
+  Entries stay in this browser on this device. They are not uploaded or shared between phones.
+</footer>
+
+<script>
+// Same rules and settings as sign_time.py and visit_notice.py; change both together.
+const SIT = 60, SITTINGS = 2, OUT = 120, DAY_START = 7 * 60, DAY_END = 21 * 60,
+      STEP = 30, MIN_ROWS = 20, LONG_WAIT = 30;
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, '0');
+const clock = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+
+function isDate(s) {
+  const d = new Date(s + 'T00:00:00Z');
+  return /^\d{4}-\d\d-\d\d$/.test(s) && !isNaN(d) && d.toISOString().startsWith(s);
+}
+function minutes(s, name) {
+  const m = /^(\d\d?):(\d\d?)$/.exec(s);
+  if (!m || +m[1] > 23 || +m[2] > 59) throw `${name} '${s}' is not HH:MM (24-hour)`;
+  return m[1] * 60 + +m[2];
+}
+
+function checkSign(r) {
+  if (!isDate(r.date)) throw `date '${r.date}' is not YYYY-MM-DD`;
+  if (r.date > today()) throw `date ${r.date} is in the future`;
+  const asked = minutes(r.asked_at, 'asked_at');
+  if (asked < DAY_START || asked >= DAY_END)
+    throw `asked_at ${clock(asked)} is outside ${clock(DAY_START)}-${clock(DAY_END)}`;
+  const signer = r.signed_by.toLowerCase();
+  if (!['warden', 'other', 'nobody'].includes(signer)) throw `signed_by '${signer}' must be one of warden, other, nobody`;
+  let wait = null;
+  if (r.signed_at) {
+    if (signer === 'nobody') throw "signed_at is filled but signed_by is 'nobody'";
+    wait = minutes(r.signed_at, 'signed_at') - asked;
+    if (wait < 0) throw 'signed_at is earlier than asked_at';
+  }
+  return { date: r.date, asked, signer, wait };
+}
+
+function checkVisit(r) {
+  if (!isDate(r.visit_date) || !isDate(r.entered_on)) throw 'visit_date and entered_on must be YYYY-MM-DD';
+  if (minutes(r.to_time, 'to_time') <= minutes(r.from_time, 'from_time')) throw 'to_time must be after from_time';
+  if (r.entered_on > r.visit_date) throw 'entered_on is after the visit';
+  if (!r.floor || !r.work) throw 'floor and work cannot be empty';
+  if (!['planned', 'cancelled'].includes(r.status.toLowerCase())) throw 'status must be planned or cancelled';
+  return r;
+}
+
+const countIn = (times, start, len) => times.filter(t => t >= start && t < start + len).length;
+
+function report(rows) {
+  if (!rows.length) return 'No entries yet. Add real entries to get a suggestion.';
+  const times = rows.map(r => r.asked), total = rows.length;
+  const out = [`${total} requests over ${new Set(rows.map(r => r.date)).size} day(s)`];
+  if (total < MIN_ROWS) out.push(`WARNING: fewer than ${MIN_ROWS} rows, treat this as a guess`);
+  out.push('', 'When students come for a signature');
+  for (let h = DAY_START; h < DAY_END; h += 60) {
+    const n = countIn(times, h, 60);
+    if (n) out.push(`  ${clock(h)}-${clock(h + 60)}  ${'#'.repeat(n)} ${n}`);
+  }
+  out.push('', `Warden did not sign: ${rows.filter(r => r.signer !== 'warden').length} of ${total}`);
+  const waits = rows.map(r => r.wait).filter(w => w !== null);
+  if (waits.length) out.push(`Waited more than ${LONG_WAIT} min: ${waits.filter(w => w > LONG_WAIT).length} of ${waits.length} (longest ${Math.max(...waits)} min)`);
+
+  let left = times.slice();
+  const chosen = [];
+  for (let i = 0; i < SITTINGS && left.length; i++) {
+    let best = null, most = 0;
+    for (let s = DAY_START; s <= DAY_END - SIT; s += STEP) {
+      const n = countIn(left, s, SIT);
+      if (n > most && chosen.every(c => Math.abs(s - c) >= SIT)) { best = s; most = n; }
+    }
+    if (best === null) break;
+    chosen.push(best);
+    left = left.filter(t => t < best || t >= best + SIT);
+  }
+  chosen.sort((a, b) => a - b);
+  const covered = total - left.length;
+  const slots = chosen.map(s => `${clock(s)}-${clock(s + SIT)}`).join(' and ');
+  out.push('', 'SUGGESTION', `  Sit for signatures: ${slots}`,
+    `  This covers ${covered} of ${total} requests (${Math.floor(100 * covered / total)}%)`);
+
+  // Quietest slot outside the sittings; ties go to the one nearest the middle of the day.
+  const middle = Math.floor((DAY_START + DAY_END - OUT) / 2);
+  const free = [];
+  for (let s = DAY_START; s <= DAY_END - OUT; s += STEP)
+    if (chosen.every(c => s + OUT <= c || s >= c + SIT)) free.push(s);
+  free.sort((a, b) => countIn(times, a, OUT) - countIn(times, b, OUT) || Math.abs(a - middle) - Math.abs(b - middle));
+  if (free.length) out.push(`  Best time to go out: ${clock(free[0])}-${clock(free[0] + OUT)} (${countIn(times, free[0], OUT)} of ${total} requests came then)`);
+  out.push('', 'Notice for the door / WhatsApp group:', `  Leave signature time: ${slots}. Please come in this time.`);
+  return out.join('\n');
+}
+
+function notice(visits) {
+  const coming = visits.filter(v => v.visit_date >= today())
+    .sort((a, b) => (a.visit_date + a.from_time.padStart(5, '0') + a.floor)
+      .localeCompare(b.visit_date + b.from_time.padStart(5, '0') + b.floor));
+  if (!coming.length) return 'No upcoming repair visits are entered.';
+  const lines = coming.map(v => {
+    const day = new Date(v.visit_date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' });
+    const mark = v.status.toLowerCase() === 'cancelled' ? '  [CANCELLED]'
+      : v.entered_on === v.visit_date ? '  [SHORT NOTICE]' : '';
+    return `  ${day}, ${v.from_time}-${v.to_time}: floor ${v.floor}${v.room ? `, room ${v.room}` : ''} - ${v.work}${mark}`;
+  });
+  return ['REPAIR VISITS IN THE HOSTEL', ...lines, 'Anyone on a floor or at a time not listed here: tell the guard.'].join('\n');
+}
+
+function parseCSV(text) {
+  const rows = [[]];
+  let cell = '', quoted = false;
+  text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (text[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { rows.at(-1).push(cell); cell = ''; }
+    else if (c === '\n') { rows.at(-1).push(cell); cell = ''; rows.push([]); }
+    else cell += c;
+  }
+  rows.at(-1).push(cell);
+  return rows;
+}
+const toCSV = (cols, rows) => [cols, ...rows.map(r => cols.map(c => r[c]))]
+  .map(r => r.map(v => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v).join(',')).join('\n') + '\n';
+
+// One log = form, table, output, CSV load/save, kept in localStorage.
+function log(id, columns, check, output, render) {
+  const key = 'hostel-' + id, form = $(id), msg = $(id + '-msg');
+  let rows = [];
+  try { rows = JSON.parse(localStorage.getItem(key)) || []; }
+  catch { msg.textContent = 'Saved entries could not be read.'; }
+
+  function show() {
+    $(output).textContent = render(rows.map(check));
+    const table = $(id + '-table');
+    table.replaceChildren();
+    if (!rows.length) return;
+    const head = table.insertRow();
+    [...columns, ''].forEach(c => head.appendChild(document.createElement('th')).textContent = c);
+    rows.forEach((r, i) => {
+      const tr = table.insertRow();
+      columns.forEach(c => tr.insertCell().textContent = r[c]);
+      const del = tr.insertCell().appendChild(document.createElement('button'));
+      del.textContent = 'Delete';
+      del.onclick = () => { if (confirm('Delete this entry?')) { rows.splice(i, 1); save(); } };
+    });
+  }
+  function save() {
+    try { localStorage.setItem(key, JSON.stringify(rows)); }
+    catch { msg.textContent = 'Could not save on this device. Download the CSV to keep your entries.'; }
+    show();
+  }
+  const clean = get => Object.fromEntries(columns.map(c => [c, String(get(c) ?? '').trim()]));
+
+  form.onsubmit = e => {
+    e.preventDefault();
+    const data = new FormData(form), row = clean(c => data.get(c));
+    try { check(row); } catch (err) { msg.textContent = err; return; }
+    msg.textContent = '';
+    rows.push(row);
+    form.reset();
+    save();
+  };
+  $(id + '-file').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const [head, ...body] = parseCSV(await file.text());
+    e.target.value = '';
+    const names = head.map(h => h.trim());
+    const missing = columns.filter(c => !names.includes(c));
+    if (missing.length) { msg.textContent = 'Missing column(s): ' + missing.join(', '); return; }
+    const good = [], bad = [];
+    body.forEach((cells, n) => {
+      if (cells.length === 1 && !cells[0]) return;
+      const row = clean(c => cells[names.indexOf(c)]);
+      try {
+        if (cells.length !== names.length) throw 'wrong number of columns';
+        check(row);
+        good.push(row);
+      } catch (err) { bad.push(`Skipped line ${n + 2}: ${err}`); }
+    });
+    if (rows.length && !confirm(`Replace the ${rows.length} entries on this device with ${good.length} from the file?`)) return;
+    rows = good;
+    msg.textContent = bad.join('\n');
+    save();
+  };
+  $(id + '-save').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([toCSV(columns, rows)], { type: 'text/csv' }));
+    a.download = id === 'sign' ? 'data.csv' : 'visits.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  show();
+}
+
+log('sign', ['date', 'asked_at', 'signed_at', 'signed_by', 'source', 'note'], checkSign, 'report', report);
+log('visit', ['visit_date', 'from_time', 'to_time', 'floor', 'room', 'work', 'entered_on', 'status'], checkVisit, 'notice', notice);
+$('visit').elements.entered_on.value = today();
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('notice').textContent); $('visit-msg').textContent = 'Notice copied.'; }
+  catch { $('visit-msg').textContent = 'Could not copy. Select the notice and copy it by hand.'; }
+};
+</script>
+</body>
+</html>
