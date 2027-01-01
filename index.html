@@ -34,6 +34,16 @@
     <p><b>Warden:</b> Laxmi Maam<br><b>Guards:</b> Saroj and Neetu</p>
   </section>
 
+  <section id="share" hidden>
+    <h2>Shared entries</h2>
+    <p id="share-msg" role="status"></p>
+    <form id="connect">
+      <label>Staff passcode <input type="password" name="code" required autocomplete="current-password"></label>
+      <button>Connect</button>
+    </form>
+    <p><button id="refresh" hidden>Refresh</button> <button id="disconnect" hidden>Disconnect this phone</button></p>
+  </section>
+
   <section>
     <h2>Leave signature log</h2>
     <p>Add one entry for each student who went for a signature. Do not write student names.</p>
@@ -77,54 +87,12 @@
 </main>
 <footer>
   A student project, not an official college website.<br>
-  Entries stay in this browser on this device. They are not uploaded or shared between phones.
+  <span id="where">Entries stay in this browser on this device. They are not uploaded or shared between phones.</span>
 </footer>
 
+<script src="rules.js"></script>
 <script>
-// Same rules and settings as sign_time.py and visit_notice.py; change both together.
-const SIT = 60, SITTINGS = 2, OUT = 120, DAY_START = 7 * 60, DAY_END = 21 * 60,
-      STEP = 30, MIN_ROWS = 20, LONG_WAIT = 30;
 const $ = id => document.getElementById(id);
-const pad = n => String(n).padStart(2, '0');
-const clock = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-
-function isDate(s) {
-  const d = new Date(s + 'T00:00:00Z');
-  return /^\d{4}-\d\d-\d\d$/.test(s) && !isNaN(d) && d.toISOString().startsWith(s);
-}
-function minutes(s, name) {
-  const m = /^(\d\d?):(\d\d?)$/.exec(s);
-  if (!m || +m[1] > 23 || +m[2] > 59) throw `${name} '${s}' is not HH:MM (24-hour)`;
-  return m[1] * 60 + +m[2];
-}
-
-function checkSign(r) {
-  if (!isDate(r.date)) throw `date '${r.date}' is not YYYY-MM-DD`;
-  if (r.date > today()) throw `date ${r.date} is in the future`;
-  const asked = minutes(r.asked_at, 'asked_at');
-  if (asked < DAY_START || asked >= DAY_END)
-    throw `asked_at ${clock(asked)} is outside ${clock(DAY_START)}-${clock(DAY_END)}`;
-  const signer = r.signed_by.toLowerCase();
-  if (!['warden', 'other', 'nobody'].includes(signer)) throw `signed_by '${signer}' must be one of warden, other, nobody`;
-  let wait = null;
-  if (r.signed_at) {
-    if (signer === 'nobody') throw "signed_at is filled but signed_by is 'nobody'";
-    wait = minutes(r.signed_at, 'signed_at') - asked;
-    if (wait < 0) throw 'signed_at is earlier than asked_at';
-  }
-  return { date: r.date, asked, signer, wait };
-}
-
-function checkVisit(r) {
-  if (!isDate(r.visit_date) || !isDate(r.entered_on)) throw 'visit_date and entered_on must be YYYY-MM-DD';
-  if (minutes(r.to_time, 'to_time') <= minutes(r.from_time, 'from_time')) throw 'to_time must be after from_time';
-  if (r.entered_on > r.visit_date) throw 'entered_on is after the visit';
-  if (!r.floor || !r.work) throw 'floor and work cannot be empty';
-  if (!['planned', 'cancelled'].includes(r.status.toLowerCase())) throw 'status must be planned or cancelled';
-  return r;
-}
-
 const countIn = (times, start, len) => times.filter(t => t >= start && t < start + len).length;
 
 function report(rows) {
@@ -205,12 +173,24 @@ function parseCSV(text) {
 const toCSV = (cols, rows) => [cols, ...rows.map(r => cols.map(c => r[c]))]
   .map(r => r.map(v => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v).join(',')).join('\n') + '\n';
 
-// One log = form, table, output, CSV load/save, kept in localStorage.
-function log(id, columns, check, output, render) {
+let code = '';  // set while connected to the shared backend
+
+async function api(log, body, passcode = code) {
+  const res = await fetch('api/data?log=' + log, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'x-passcode': passcode, 'content-type': 'application/json' },
+    body: body && JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw data.error || `Server error ${res.status}`;
+  return data.rows;
+}
+
+// One log = form, table, output, CSV load/save.
+function makeLog(id, output, render) {
+  const { columns, check } = LOGS[id];
   const key = 'hostel-' + id, form = $(id), msg = $(id + '-msg');
   let rows = [];
-  try { rows = JSON.parse(localStorage.getItem(key)) || []; }
-  catch { msg.textContent = 'Saved entries could not be read.'; }
 
   function show() {
     $(output).textContent = render(rows.map(check));
@@ -224,24 +204,41 @@ function log(id, columns, check, output, render) {
       columns.forEach(c => tr.insertCell().textContent = r[c]);
       const del = tr.insertCell().appendChild(document.createElement('button'));
       del.textContent = 'Delete';
-      del.onclick = () => { if (confirm('Delete this entry?')) { rows.splice(i, 1); save(); } };
+      del.onclick = () => { if (confirm('Delete this entry?')) change({ delete: r.id }, rows.filter((_, n) => n !== i)); };
     });
   }
-  function save() {
-    try { localStorage.setItem(key, JSON.stringify(rows)); }
-    catch { msg.textContent = 'Could not save on this device. Download the CSV to keep your entries.'; }
+  // Shared: send only the change, so two phones do not overwrite each other. Local: store the new list.
+  async function change(op, next) {
+    try {
+      if (code) rows = await api(id, op);
+      else { localStorage.setItem(key, JSON.stringify(next)); rows = next; }
+    } catch (err) {
+      msg.textContent = 'Not saved: ' + (err.message || err);
+      return false;
+    }
+    show();
+    return true;
+  }
+  async function load() {
+    try {
+      rows = code ? await api(id) : JSON.parse(localStorage.getItem(key)) || [];
+      msg.textContent = '';
+    } catch (err) {
+      msg.textContent = 'Entries could not be loaded: ' + (err.message || err);
+    }
     show();
   }
   const clean = get => Object.fromEntries(columns.map(c => [c, String(get(c) ?? '').trim()]));
 
-  form.onsubmit = e => {
+  form.onsubmit = async e => {
     e.preventDefault();
     const data = new FormData(form), row = clean(c => data.get(c));
     try { check(row); } catch (err) { msg.textContent = err; return; }
     msg.textContent = '';
-    rows.push(row);
-    form.reset();
-    save();
+    const button = form.querySelector('button');
+    button.disabled = true;
+    if (await change({ add: row }, [...rows, row])) form.reset();
+    button.disabled = false;
   };
   $(id + '-file').onchange = async e => {
     const file = e.target.files[0];
@@ -261,10 +258,9 @@ function log(id, columns, check, output, render) {
         good.push(row);
       } catch (err) { bad.push(`Skipped line ${n + 2}: ${err}`); }
     });
-    if (rows.length && !confirm(`Replace the ${rows.length} entries on this device with ${good.length} from the file?`)) return;
-    rows = good;
+    if (rows.length && !confirm(`Replace the ${rows.length} entries with ${good.length} from the file?`)) return;
     msg.textContent = bad.join('\n');
-    save();
+    change({ replace: good }, good);
   };
   $(id + '-save').onclick = () => {
     const a = document.createElement('a');
@@ -273,11 +269,46 @@ function log(id, columns, check, output, render) {
     a.click();
     URL.revokeObjectURL(a.href);
   };
-  show();
+  return load;
 }
 
-log('sign', ['date', 'asked_at', 'signed_at', 'signed_by', 'source', 'note'], checkSign, 'report', report);
-log('visit', ['visit_date', 'from_time', 'to_time', 'floor', 'room', 'work', 'entered_on', 'status'], checkVisit, 'notice', notice);
+const loads = [makeLog('sign', 'report', report), makeLog('visit', 'notice', notice)];
+const loadAll = () => Promise.all(loads.map(load => load()));
+
+function shared(on) {
+  $('connect').hidden = on;
+  $('refresh').hidden = $('disconnect').hidden = !on;
+  $('share-msg').textContent = on ? 'Connected. Entries are shared with other staff phones.'
+    : 'Enter the staff passcode to share entries between phones. Until then they stay on this phone.';
+  $('where').textContent = on ? 'Entries are saved on the shared server and seen by anyone with the passcode.'
+    : 'Entries stay in this browser on this device. They are not uploaded or shared between phones.';
+}
+async function connect(passcode) {
+  try {
+    await api('sign', undefined, passcode);
+    code = passcode;
+    localStorage.setItem('hostel-code', passcode);
+    shared(true);
+  } catch (err) {
+    $('share-msg').textContent = 'Could not connect: ' + (err.message || err);
+  }
+  await loadAll();
+}
+$('connect').onsubmit = e => { e.preventDefault(); connect($('connect').elements.code.value); $('connect').reset(); };
+$('disconnect').onclick = () => { code = ''; localStorage.removeItem('hostel-code'); shared(false); loadAll(); };
+$('refresh').onclick = loadAll;
+document.addEventListener('visibilitychange', () => { if (code && !document.hidden) loadAll(); });
+
+// Without the backend (GitHub Pages, opening the file) the page works on this device only.
+(async () => {
+  await loadAll();
+  const res = await fetch('api/data').catch(() => null);
+  if (!res || res.status !== 401) return;
+  $('share').hidden = false;
+  shared(false);
+  const saved = localStorage.getItem('hostel-code');
+  if (saved) await connect(saved);
+})();
 $('visit').elements.entered_on.value = today();
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText($('notice').textContent); $('visit-msg').textContent = 'Notice copied.'; }

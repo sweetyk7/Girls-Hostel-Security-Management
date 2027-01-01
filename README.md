@@ -9,7 +9,13 @@ Made for Laxmi Maam, warden of the girls' hostel, Inderprastha Engineering Colle
 
 Open `index.html` in a browser. It does the same jobs as the two scripts below, with forms
 for adding entries and CSV load and download. Entries stay in that browser on that device;
-they are not shared between phones. The settings are repeated in `index.html`, so change
+they are not shared between phones unless the backend below is set up.
+
+### Shared backend (Vercel)
+
+`api/data.js` stores both logs in Upstash Redis so staff phones see the same entries. In the
+Vercel project, add an Upstash Redis database from Storage, set `HOSTEL_CODE` to a passcode of
+12 or more characters, and redeploy. Check the API with `node test_api.js`. The settings are repeated in `index.html`, so change
 both places together.
 
 ## Run
