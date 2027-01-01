@@ -46,7 +46,7 @@ stored in this repository.
     python sign_time.py        reads data.csv, suggests signature times
     python visit_notice.py     reads visits.csv, prints a repair visit notice
 
-The warden's "Signature planner" page does the same calculation as `sign_time.py`, and can
+The warden's "Planner" page does the same calculation as `sign_time.py`, and can
 load and download `data.csv`. Change the settings in `sign_time.py` and `rules.js` together.
 
 ## data.csv: one row per student who went for a signature
