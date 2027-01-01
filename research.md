@@ -12,22 +12,28 @@
 
 Related: repair workers come into the girls' hostel with no advance notice to the floor.
 
-## Two existing solutions, and why they do not fit
+## Two existing solutions, and why they may not fit
 
-- **FretBox** (https://fretbox.in): a full hostel app covering leave, rooms and fees.
-  Why it does not fit her: [your words, after asking her]
-- **RKU GatePass** (https://gatepass.rku.ac.in/): an app to apply for leave and track it.
-  Why it does not fit her: [your words, after asking her]
+- **FretBox** (https://fretbox.in): hostel management software with leave requests, warden
+  decisions and a gate view. Its site says a Starter plan is free up to 2,000 students.
+  Possible misfit: it covers rooms, mess and payments too, far more than this problem needs.
+  What Maam says: [ask her]
+- **RKU GatePass** (https://gatepass.rku.ac.in/): an app to apply for hostel leave and track
+  it. Possible misfit: it is presented as RKU's own app, and does not address when the warden
+  should be available. What Maam says: [ask her]
 
-## Two sources I read
+## Two sources
 
-1. Fingerprint-Based Hostel Outpass Management System, IRE Journals
+1. Fingerprint-Based Hostel Outpass Management System, IRE Journals, November 2026
    https://www.irejournals.com/formatedpaper/1724494.pdf
-   - [line 1]
-   - [line 2]
-   - [line 3]
+   - Paper outpasses can be forged or reused, stall when the warden is away, and show no live view of who is out.
+   - It proposes a fingerprint kiosk (Raspberry Pi) that logs exit and return and flags late entry on a warden dashboard.
+   - Its tests were staged; limits it names include queues at one sensor, repeat scans and no parent alerts.
 2. Amrita hostel gate pass guidelines
    https://www.amrita.edu/campus/coimbatore/gate-pass-management-system
-   - [line 1]
-   - [line 2]
-   - [line 3]
+   - Hostel residents need the warden's permission, through the campus system, before leaving campus.
+   - On working days the Class Advisor recommends and the warden sanctions; on holidays the warden can sanction directly.
+   - Residents apply online with out and in times, can track or cancel, and apply early for longer trips.
+
+These notes were drafted with AI from the pages above. [Read both sources and rewrite
+the notes in your own words before submitting.]

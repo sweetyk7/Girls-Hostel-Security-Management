@@ -1,59 +1,78 @@
-# Warden sign-time helper
+# HostelGate
 
-Made for Laxmi Maam, warden of the girls' hostel, Inderprastha Engineering College, on [date]. Guards: Saroj and Neetu.
+Made for Laxmi Maam, warden of the girls' hostel, Inderprastha Engineering College.
+Guards: Saroj and Neetu. Date: [date you submit]. A student demo, not an official college website.
 
-- `sign_time.py` reads `data.csv` and suggests when she should sit for leave signatures.
-- `visit_notice.py` reads `visits.csv` and prints a notice of upcoming repair visits.
+Live site: https://girls-hostel-security-management.vercel.app
 
-## Website
+## The problem
 
-Open `index.html` in a browser. It does the same jobs as the two scripts below, with forms
-for adding entries and CSV load and download. Entries stay in that browser on that device;
-they are not shared between phones unless the backend below is set up.
+Students need the warden's signature before leave, and she is not always there. Repair
+workers also come into the hostel without notice to the floor. See `research.md`.
 
-### Shared backend (Vercel)
+## Who can do what
 
-`api/data.js` stores both logs in Upstash Redis so staff phones see the same entries. In the
-Vercel project, add an Upstash Redis database from Storage, set `HOSTEL_CODE` to a passcode of
-12 or more characters, and redeploy. Check the API with `node test_api.js`. The settings are repeated in `index.html`, so change
-both places together.
+| Role | Can do | How the account is made |
+|---|---|---|
+| Student | Apply for leave, cancel a waiting request, see status, signature times and repair visits | Sign up, then the warden approves |
+| Warden | Approve or reject leave, approve or block students, plan signature times, manage repair visits | Sign up with the staff code |
+| Guard | See who may leave today, mark out and returned, add or cancel repair visits | Sign up with the staff code |
 
-## Run
+## Demo in five steps
 
-Needs Python 3.8 or newer, nothing to install.
+1. Sign up as a student (a private window keeps each role signed in separately).
+2. Sign up as the warden with the staff code, and approve the student under Students.
+3. As the student, apply for leave starting today.
+4. As the warden, approve it.
+5. Sign up as a guard, mark the student out, then returned.
 
-    python sign_time.py
-    python visit_notice.py
+## Run on your computer
+
+Needs Node 18 or newer. Data is kept in memory and lost on restart. In PowerShell:
+
+    $env:HOSTEL_CODE = "choose-a-local-code"
+    node dev.js
+
+Then open http://127.0.0.1:8765. Run the checks with `node test_api.js`.
+
+## Deploy (Vercel)
+
+Import the repository, add a free Upstash Redis database from Storage, set the variable
+`HOSTEL_CODE` to the staff code (6 characters or more), and redeploy. The code is never
+stored in this repository.
+
+## Python scripts (need Python 3.8 or newer)
+
+    python sign_time.py        reads data.csv, suggests signature times
+    python visit_notice.py     reads visits.csv, prints a repair visit notice
+
+The warden's "Signature planner" page does the same calculation as `sign_time.py`, and can
+load and download `data.csv`. Change the settings in `sign_time.py` and `rules.js` together.
 
 ## data.csv: one row per student who went for a signature
 
-| Column | Meaning | Example format |
+| Column | Meaning | Format |
 |---|---|---|
 | date | day | YYYY-MM-DD |
-| asked_at | when the student went to get the signature | HH:MM, 24-hour |
+| asked_at | when the student went for the signature | HH:MM, 24-hour |
 | signed_at | when it was signed, empty if never | HH:MM |
 | signed_by | who signed | warden, other or nobody |
 | source | where the row came from | register, student or saw |
 | note | anything else, no student names | |
 
-## visits.csv: one row per repair visit (not uploaded, for safety)
-
-Columns: visit_date, from_time, to_time, floor, room (can be empty), work, entered_on,
-status (planned or cancelled).
-
 ## Real output
 
-[paste the output from your real data]
+[Paste the output of `python sign_time.py` after data.csv has at least 20 real rows]
 
 ## What it gets wrong
 
 - The register shows only students who got a signature. Those who gave up are missing
-  unless I asked them.
-- If a row uses the signing time as asked_at, it shows when the warden was there, not when
-  students needed her.
+  unless someone asks them.
 - A few days of data cannot show weekends, festivals or exam weeks.
 - It does not know the warden's own duties or emergencies.
-- The visit notice knows only what someone typed in. It does not check who is at the gate.
+- The repair list shows only what staff typed in. It does not check who is at the gate.
+- Anyone who learns the staff code can create a warden account. There is no password reset.
+- A leave covers whole days; it does not track a return time.
 
 ## Recording
 
