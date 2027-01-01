@@ -1,0 +1,6 @@
+# Real visit times stay off the public repo, for safety
+visits.csv
+__pycache__/
+# Local tool settings and the assignment brief
+.claude/
+*.docx
